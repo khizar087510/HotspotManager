@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,6 +31,7 @@ public class MainActivity extends Activity {
     private LinearLayout list;
     private SharedPreferences names;
     private boolean visible;
+    private boolean scanning;
 
     private final Runnable tick = new Runnable() {
         public void run() {
@@ -79,11 +82,11 @@ public class MainActivity extends Activity {
     private void refresh() {
         if (!visible || worker.isShutdown()) return;
         if (!Shizuku.pingBinder()) {
-            message("Shizuku chal nahi raha. Shizuku app khol kar Start karein.");
+            scan();
             return;
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            message("Shizuku ki ijazat chahiye.");
+            message("Block karne ke liye Shizuku ki ijazat chahiye.");
             button("Ijazat dein", () -> Shizuku.requestPermission(1));
             return;
         }
@@ -96,6 +99,43 @@ public class MainActivity extends Activity {
                 main.post(() -> message("Error: " + reason(e)));
             }
         });
+    }
+
+    /** List-only mode, used when Shizuku is not running. */
+    private void scan() {
+        if (scanning) return;
+        scanning = true;
+        if (list.getChildCount() == 0) message("Devices dhoond raha hoon...");
+        ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+        LinkProperties link = cm.getLinkProperties(cm.getActiveNetwork());
+        String internet = link == null ? null : link.getInterfaceName();
+        worker.execute(() -> {
+            try {
+                List<String> found = Scanner.scan(internet);
+                main.post(() -> {
+                    scanning = false;
+                    showScan(found);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    scanning = false;
+                    message("Error: " + reason(e));
+                });
+            }
+        });
+    }
+
+    private void showScan(List<String> found) {
+        if (found == null) {
+            message("Hotspot nahi mila. Hotspot on karein.");
+        } else {
+            list.removeAllViews();
+            title("Connected (" + found.size() + ")");
+            for (String ip : found) text("\nDevice\n" + ip);
+            text("\nSirf list mode. Kuch devices ping ka jawab nahi dete, woh yahan nazar "
+                    + "nahi aate. Block karne ke liye Shizuku chahiye.");
+        }
+        button("Refresh", this::refresh);
     }
 
     private void show(Map<String, String> clients, List<String> blocked) {
